@@ -189,3 +189,22 @@ def test_private_message_to_landlord(tmp_path, monkeypatch):
     conv = _db.direct_conversations_of(carmen)[0]
     assert [m["text"] for m in _db.messages_of(conv["id"])] == ["Hola Carmen, ¿la habitación tiene calefacción?"]
     assert _db.count_events("mensaje_privado") == 1
+
+
+def test_my_flat_for_roommate_before_and_after_rental(tmp_path, monkeypatch):
+    at = _app(tmp_path, monkeypatch).run()
+    from rentflow import db as _db
+    from rentflow import rentals
+    _login(at, "Lucía Martín")
+    at.sidebar.radio[0].set_value("Mi piso").run()
+    assert not at.exception
+    labels = [t.label for t in at.tabs]
+    assert labels == ["Compañeros (1)", "Solicitudes (1)", "El piso"]  # Tom; el rival de Mario
+    assert not any(b.label == "Chat de la casa" for b in at.button)  # habitación libre: aún no hay casa común
+
+    carmen = _db.get_room(1)["landlord_id"]
+    rentals.accept_request(rentals.send_request(1, 1, "", "2027-01-10", 12), carmen)
+    at.run()
+    assert not at.exception
+    assert [t.label for t in at.tabs] == ["Compañeros (2)", "El piso"]  # Tom y Mario; ya no hay solicitudes
+    assert any(b.label == "Chat de la casa" for b in at.button)

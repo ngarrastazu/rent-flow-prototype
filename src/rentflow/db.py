@@ -402,12 +402,32 @@ def occupied_room(user_id):
     return query_one("SELECT * FROM rooms WHERE tenant_id = ? ORDER BY id LIMIT 1", (user_id,))
 
 
-def member_rooms(user_id):
-    """Habitaciones de pisos donde el usuario ya vive como compañero."""
+def homes_of(user_id):
+    """Pisos donde vive el inquilino: la habitación que ocupa (primero) y los pisos donde es compañero.
+
+    Un «piso» es una habitación publicada + quien la ocupa + los compañeros (room_members).
+    """
     return query(
-        """SELECT r.* FROM rooms r JOIN room_members m ON m.room_id = r.id
-           WHERE m.user_id = ? ORDER BY r.id""",
-        (user_id,),
+        """SELECT r.*, 'ocupante' AS my_role FROM rooms r WHERE r.tenant_id = ?
+           UNION ALL
+           SELECT r.*, 'compañero' AS my_role FROM rooms r JOIN room_members m ON m.room_id = r.id
+           WHERE m.user_id = ?""",
+        (user_id, user_id),
+    )
+
+
+def residents_of_room(room_id):
+    """Quién vive en el piso de una habitación: el ocupante (kind 'ocupante', con `since`) y los compañeros."""
+    return query(
+        """SELECT u.*, 'ocupante' AS kind,
+                  (SELECT MAX(q.decided_at) FROM requests q
+                   WHERE q.room_id = r.id AND q.tenant_id = u.id AND q.status = 'aceptada') AS since
+           FROM rooms r JOIN users u ON u.id = r.tenant_id WHERE r.id = ?
+           UNION ALL
+           SELECT u.*, 'compañero' AS kind, NULL AS since
+           FROM room_members m JOIN users u ON u.id = m.user_id WHERE m.room_id = ?
+           ORDER BY kind DESC, name""",
+        (room_id, room_id),
     )
 
 

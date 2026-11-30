@@ -37,8 +37,8 @@ la app funciona, pero el mapa sale sin calles.
    de baja. Las pestañas **Más compatibles** y **Chats** muestran la búsqueda inversa y las conversaciones.
    Con **Fotos** gestiona las fotos del anuncio (principal, espacio de cada una, añadir y borrar); en
    **Publicar habitación** se suben varias a la vez y se elige la principal antes de publicar.
-7. Vuelve a entrar como Mario: **Mi piso** muestra su nueva habitación y sus compañeros; el chat tiene los avisos
-   de RentFlow. En **Mi perfil y hábitos** puede editar a qué se dedica y su descripción.
+7. Vuelve a entrar como Mario: **Mi piso** muestra su nueva casa (compañeros con su afinidad, fotos y normas del
+   piso) y el **Chat de la casa** con Carmen, Lucía y Tom. Lucía y Tom ven lo mismo desde su «Mi piso». En **Mi perfil y hábitos** puede editar a qué se dedica y su descripción.
 8. **Métricas (equipo)**: cada acción queda registrada y se compara con las Test Cards (I9, I12, chat) y con
    la exploración de la oferta (I11: filtros, mapa y fichas abiertas) y la conversión de solicitudes.
 

@@ -46,9 +46,7 @@ ROUTES = {
 
 def ensure_data():
     """Crea la base de datos y la llena con los datos de la demo si está vacía."""
-    db.init_db()
-    if db.is_empty():
-        seed.seed()
+    seed.ensure_seeded()
 
 
 def sidebar(user, pages):

@@ -4,6 +4,7 @@ Uso:  uv run rentflow-seed     -> borra la base de datos y la vuelve a crear
       (equivale a: uv run python -m rentflow.seed)
 """
 import random
+import threading
 from datetime import date, timedelta
 
 from rentflow import db, matching
@@ -150,8 +151,27 @@ def make_tenant(name):
     return uid
 
 
+# Streamlit atiende cada sesión en un hilo del mismo proceso: en Streamlit Cloud varias sesiones arrancan a la vez
+# (la comprobación de salud y el navegador). Sin este cerrojo, una borraba rentflow.db mientras otra creaba las
+# tablas (sqlite3.OperationalError) y ambas compartían el `random` global (datos distintos de los esperados).
+_LOCK = threading.RLock()
+
+
+def ensure_seeded() -> None:
+    """Crea la base de datos y carga la demo si está vacía. Seguro con varias sesiones a la vez."""
+    with _LOCK:
+        db.init_db()
+        if db.is_empty():
+            seed()
+
+
 def seed():
     """Borra la base de datos y la vuelve a llenar. Idempotente: siempre genera los mismos datos."""
+    with _LOCK:
+        _seed()
+
+
+def _seed():
     random.seed(SEED)  # aquí y no al importar: "Reiniciar datos" debe dar lo mismo que la primera vez
     if db.DB_PATH.exists():
         db.DB_PATH.unlink()

@@ -1,4 +1,4 @@
-"""Pantallas del inquilino sobre alquiler: «Mis solicitudes» y «Mi piso» (donde vive y a quién opinar)."""
+"""Pantallas del inquilino sobre alquiler: «Mis solicitudes» y «Mi piso» (su casa, compañeros y candidatos)."""
 from html import escape
 
 import streamlit as st
@@ -9,11 +9,14 @@ from rentflow.ui.components import (
     person_header,
     rating_line,
     request_badge,
+    room_badges,
     room_facts,
+    room_gallery,
     room_photo,
     verified_badge,
     votes_text,
 )
+from rentflow.ui.maps import rooms_deck
 from rentflow.ui.navigation import PAGE_MATCHES, PAGE_MY_FLAT, flash, go, open_chat, open_direct
 from rentflow.ui.theme import ICON, badge, badges, empty_state
 
@@ -73,66 +76,131 @@ def withdraw(request_id, tenant_id):
 
 
 # ---------------------------------------------------------------- Mi piso
+# Un «piso» = una habitación publicada + quien la ocupa + los compañeros (room_members). «Mi piso» es igual
+# para quien ocupa la habitación y para los compañeros; solo cambian la insignia y la pestaña de solicitudes.
+
+ROLE_BADGE = {"ocupante": ("Tu habitación", "verified"), "compañero": ("Vives aquí", "brand")}
 
 
 def page_my_flat(user):
     st.title("Mi piso")
-    room = db.occupied_room(user["id"])
-    member_of = db.member_rooms(user["id"])
-    if not room and not member_of:
+    homes = db.homes_of(user["id"])
+    if not homes:
         empty_state("Todavía no vives en ningún piso de RentFlow. Cuando un casero acepte tu solicitud, "
                     "lo verás aquí.",
                     lambda: st.button("Ver mis matches", on_click=go, args=(PAGE_MATCHES,)))
         return
 
-    if room:
-        st.caption("Tu habitación, tu casero y con quién vives.")
-        home_card(user, room)
-    for flat_room in member_of:
-        st.subheader(f"Buscáis compañero · {flat_room['title']}")
-        st.caption("Vives en este piso. Opina sobre quien quiere entrar: el casero ve vuestra opinión antes de "
-                   "decidir.")
-        reqs = [r for r in db.pending_requests_for_member(user["id"]) if r["room_id"] == flat_room["id"]]
-        if not reqs:
-            st.caption("No hay solicitudes pendientes ahora mismo.")
-        for req in reqs:
-            candidate_card(user, req)
+    home = homes[0]
+    if len(homes) > 1:  # raro: vive en más de un piso de RentFlow
+        names = {h["id"]: f"{h['zone']} · {h['title']}" for h in homes}
+        chosen = st.selectbox("Piso", list(names), format_func=names.get, label_visibility="collapsed")
+        home = next(h for h in homes if h["id"] == chosen)
+
+    residents = db.residents_of_room(home["id"])
+    housemates = [r for r in residents if r["id"] != user["id"]]
+    flat_header(user, home, residents)
+
+    pending = (db.requests_for_room(home["id"])
+               if home["my_role"] == "compañero" and not home["tenant_id"] else [])
+    labels = [f"Compañeros ({len(housemates)})"]
+    if home["my_role"] == "compañero" and not home["tenant_id"]:
+        labels.append(f"Solicitudes ({len(pending)})")
+    labels.append("El piso")
+    tabs = dict(zip(labels, st.tabs(labels), strict=True))
+
+    with tabs[labels[0]]:
+        housemates_grid(user, housemates)
+    if len(labels) == 3:
+        with tabs[labels[1]]:
+            st.caption("Quieren entrar en la habitación libre de tu piso. Opina: el casero ve vuestra opinión "
+                       "antes de decidir.")
+            if not pending:
+                st.caption("No hay solicitudes pendientes ahora mismo.")
+            for req in pending:
+                candidate_card(user, req)
+    with tabs["El piso"]:
+        flat_info(home)
 
 
-def home_card(user, room):
-    landlord = db.get_user(room["landlord_id"])
-    mates = db.roommates(room["id"])
-    my_prefs = db.get_preferences(user["id"])
+def flat_header(user, home, residents):
+    """Cabecera: el piso, mi papel en él, el estado de la habitación y cómo contactar con el casero."""
+    landlord = db.get_user(home["landlord_id"])
+    label, kind = ROLE_BADGE[home["my_role"]]
     with st.container(border=True, key="cardhome"):
-        c0, c1 = st.columns([1.3, 4], vertical_alignment="top")
+        c0, c1, c2 = st.columns([1.2, 3.6, 1.6], vertical_alignment="center")
         with c0:
-            room_photo(room, key="thumbhome")
+            room_photo(home, key="thumbhome")
         with c1:
-            st.markdown(f"**{escape(room['title'])}** {badge('Es tu habitación', 'verified')}",
-                        unsafe_allow_html=True)
-            st.caption(room_facts(room, with_bathroom=True))
+            st.markdown(f"**Tu piso en {escape(home['zone'])}** {badge(label, kind)}", unsafe_allow_html=True)
+            st.caption(f"{ICON['mates']} {len(residents)} personas viven aquí · " + flat_status(user, home))
             person_header(landlord, " · casero")
             rating_line(landlord["id"])
-            b1, b2 = st.columns(2)
-            b1.button("Chat del piso", icon=ICON["chat"], key="chathome", width="stretch",
-                      on_click=open_chat, args=(room["id"], user["id"]),
-                      help="Con el casero y todos los compañeros")
-            b2.button("Mensaje al casero", icon=":material/mail:", key="dmhome", type="tertiary", width="stretch",
+        with c2:
+            if home["tenant_id"]:  # el chat de la casa: el del ocupante, con el casero y todos los compañeros
+                st.button("Chat de la casa", icon=ICON["chat"], key="chathome", width="stretch",
+                          on_click=open_chat, args=(home["id"], home["tenant_id"]),
+                          help="Con el casero y todos los que vivís en el piso")
+            st.button("Mensaje al casero", icon=":material/mail:", key="dmhome", type="tertiary", width="stretch",
                       on_click=open_direct, args=(user["id"], landlord["id"]),
                       help="Conversación privada: solo tú y el casero")
-    if mates:
-        st.markdown("#### Tus compañeros")
-        cols = st.columns(min(len(mates), 3))
-        for i, m in enumerate(mates):
-            p = db.get_preferences(m["id"])
-            with cols[i % len(cols)], st.container(border=True, key=f"cardhm{m['id']}"):
-                person_header(m, f", {m['age']}")
-                st.caption(f"{m['occupation']} · de {m['origin']}")
-                if p and my_prefs:
-                    st.caption(f"Afinidad de hábitos contigo: **{matching.pair_affinity(my_prefs, p)} %**")
-                rating_line(m["id"])
-                st.button("Enviar mensaje", icon=":material/mail:", key=f"dmhm{m['id']}", type="tertiary",
-                          on_click=open_direct, args=(user["id"], m["id"]))
+
+
+def flat_status(user, home):
+    """Una línea sobre la habitación del anuncio según quién mira."""
+    if home["my_role"] == "ocupante":
+        req = db.latest_request(home["id"], user["id"])
+        since = req["decided_at"][:10] if req and req["status"] == "aceptada" and req["decided_at"] else None
+        return f"tu habitación: {home['price']} €/mes" + (f" · desde el {since}" if since else "")
+    if home["tenant_id"]:
+        occupant = db.get_user(home["tenant_id"])
+        return f"la habitación del anuncio ya la ocupa {occupant['name'].split()[0]}"
+    if home["active"]:
+        n = len(db.requests_for_room(home["id"]))
+        return f"hay una habitación libre publicada · {n} solicitudes"
+    return "hay una habitación libre (anuncio pausado)"
+
+
+def housemates_grid(user, housemates):
+    if not housemates:
+        st.caption("De momento vives solo en este piso.")
+        return
+    my_prefs = db.get_preferences(user["id"])
+    cols = st.columns(3)
+    for i, m in enumerate(housemates):
+        p = db.get_preferences(m["id"])
+        with cols[i % 3], st.container(border=True, key=f"cardhm{m['id']}"):
+            arrived = f" · llegó el {m['since'][:10]}" if m["kind"] == "ocupante" and m["since"] else ""
+            person_header(m, f", {m['age']}")
+            st.caption(f"{m['occupation']} · de {m['origin']}{arrived}")
+            if m["bio"]:
+                st.caption(f"_{m['bio']}_")
+            if p and my_prefs:
+                st.caption(f"Afinidad de hábitos contigo: **{matching.pair_affinity(my_prefs, p)} %**  \n"
+                           + habit_line(p))
+            rating_line(m["id"])
+            st.button("Enviar mensaje", icon=":material/mail:", key=f"dmhm{m['id']}", type="tertiary",
+                      on_click=open_direct, args=(user["id"], m["id"]))
+
+
+def flat_info(home):
+    """Pestaña «El piso»: fotos, descripción, normas y ubicación aproximada."""
+    left, right = st.columns([3, 2], gap="large")
+    with left:
+        room_gallery(home)
+    with right:
+        st.caption(room_facts(home, with_bathroom=True))
+        if home["description"]:
+            st.write(home["description"])
+        rules = [
+            "se puede fumar" if home["smoking_allowed"] else "no se fuma",
+            "se admiten mascotas" if home["pets_allowed"] else "sin mascotas",
+        ]
+        st.caption("Normas: " + " · ".join(rules))
+        badges(room_badges(home))
+        st.caption(f"{ICON['zone']} Ubicación aproximada · {home['zone']}")
+        st.pydeck_chart(rooms_deck([{"room": home, "score": None}], zoom=14, show_scores=False), height=170,
+                        key=f"flatmap{home['id']}")
 
 
 def candidate_card(user, req):
